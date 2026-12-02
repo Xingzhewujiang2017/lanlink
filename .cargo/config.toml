@@ -1,0 +1,13 @@
+[build]
+# 构建产物必须落在这里，绝不落到 C:（只剩 31G）或 sshbox 的 target 里
+target-dir = "D:/project/lanlink/target"
+
+# crates.io 直连实测约 80KB/s（CN 网络），换清华 sparse 镜像
+[source.crates-io]
+replace-with = "tuna"
+
+[source.tuna]
+registry = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
+
+[net]
+retry = 3

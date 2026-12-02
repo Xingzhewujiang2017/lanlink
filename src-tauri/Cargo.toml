@@ -1,0 +1,49 @@
+[package]
+name = "lanlink"
+version = "0.1.0"
+description = "局域网文件互传 + 好友在线状态"
+authors = ["Z"]
+edition = "2021"
+
+[lib]
+# Windows 上 lib 名必须与 bin 名不同，否则冲突（rust-lang/cargo#8519）
+name = "lanlink_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-notification = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+hmac = "0.12"
+sha2 = "0.10"
+hkdf = "0.12"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+tokio-util = { version = "0.7", features = ["io"] }
+futures-util = "0.3"
+fs2 = "0.4"
+tauri-plugin-dialog = "2"
+
+[dev-dependencies]
+# 单测里用 oneshot 直接打路由，断言 OPTIONS 预检
+tower = { version = "0.5", features = ["util"] }
+
+# 生产构建：release 也必须有 custom-protocol，否则会去连 devUrl(localhost:1420) 白屏
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

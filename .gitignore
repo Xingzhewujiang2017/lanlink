@@ -1,0 +1,34 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Rust 构建产物（target-dir 由 .cargo/config.toml 钉在项目内）
+/target
+src-tauri/gen
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# 临时构建目录（旧实例锁 exe 时用 LANLINK_TARGET_DIR 指到这里）
+/target-t
+
+# 打包产物（发 Release，不进仓库）
+/release-artifacts
