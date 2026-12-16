@@ -249,6 +249,7 @@ async fn pull(state: NetState, friend: Friend, t: Transfer, token: String) -> Re
         if attempts > 5 {
             return Err("连续失败 5 次".into());
         }
+        let done_before = done;
         let ts = state.signed_ts();
         let sig = auth::sign(&friend.secret, "GET", &req_path, &auth::body_digest(b""), ts);
         let url = format!("http://{}:{}{}", friend.ip, friend.port, req_path);
@@ -327,6 +328,10 @@ async fn pull(state: NetState, friend: Friend, t: Transfer, token: String) -> Re
         }
         file.flush().await.ok();
         state.db.update_transfer(&t.id, "downloading", done as i64)?;
+        // 这一轮但凡拉了字节，就不算「连续失败」——大文件断几次也能接着续
+        if done > done_before {
+            attempts = 0;
+        }
     }
 
     // 校验：不一致就保留 .part 供下次续传，状态标 failed
@@ -357,7 +362,7 @@ async fn pull(state: NetState, friend: Friend, t: Transfer, token: String) -> Re
     let sig = auth::sign(&friend.secret, "POST", path, &auth::body_digest(&raw), ts);
     let url = format!("http://{}:{}{}", friend.ip, friend.port, path);
     let notify = state
-        .http
+        .http_xfer
         .post(url)
         .header("content-type", "application/json")
         .header("X-LL-Auth", format!("{}:{}:{}", state.cfg.device_id, ts, sig))
@@ -406,7 +411,7 @@ async fn notify_peer_abort(state: &NetState, friend: &Friend, xfer_id: &str, tok
     let sig = auth::sign(&friend.secret, "POST", path, &auth::body_digest(&raw), ts);
     let url = format!("http://{}:{}{}", friend.ip, friend.port, path);
     match state
-        .http
+        .http_xfer
         .post(url)
         .header("content-type", "application/json")
         .header("X-LL-Auth", format!("{}:{}:{}", state.cfg.device_id, ts, sig))
@@ -629,7 +634,7 @@ pub async fn send_file_named(
     let url = format!("http://{}:{}{}", friend.ip, friend.port, path_sign);
 
     let resp = state
-        .http
+        .http_xfer
         .post(url)
         .header("content-type", "application/json")
         .header("X-LL-Auth", format!("{}:{}:{}", state.cfg.device_id, ts, sig))

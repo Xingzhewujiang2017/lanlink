@@ -107,8 +107,11 @@ impl NetState {
             rate_limit: Arc::new(AtomicU64::new(0)),
             mobile_pin: format!("{:06}", uuid::Uuid::new_v4().as_u128() % 1_000_000),
             pin_guard: Arc::new(mobile::PinGuard::default()),
+            // 传输客户端：不设总超时（大文件走慢链路可能几小时），只设
+            // 连接超时 + 读空闲超时（120s 没有任何字节才算断）
             http_xfer: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(3600))
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .read_timeout(std::time::Duration::from_secs(120))
                 .build()
                 .expect("构建传输客户端"),
             http: reqwest::Client::builder()
