@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
@@ -110,6 +110,7 @@ const unread = ref<Record<string, number>>({});
 const autostart = ref(false);
 const rateMbps = ref(0); // 0 = 不限
 const showMobile = ref(false);
+const logPath = ref("");
 const loadingMore = ref(false);
 let timer: number | undefined;
 
@@ -563,6 +564,9 @@ onMounted(async () => {
   invoke<number>("get_rate")
     .then((v) => (rateMbps.value = Math.round(v / 1048576)))
     .catch(() => {});
+  invoke<string>("get_log_path")
+    .then((p) => (logPath.value = p))
+    .catch(() => {});
   timer = window.setInterval(load, 2000);
   try {
     await getCurrentWebview().onDragDropEvent((e) => {
@@ -576,6 +580,14 @@ onMounted(async () => {
     console.warn("拖拽注册失败", e);
   }
 });
+// 界面上的提示/报错也写进日志文件（方便用户把文件发过来定位）
+watch(msg, (v) => {
+  if (v) invoke("ui_log", { level: "UI", msg: v }).catch(() => {});
+});
+watch(err, (v) => {
+  if (v) invoke("ui_log", { level: "UI-ERR", msg: v }).catch(() => {});
+});
+
 onUnmounted(() => window.clearInterval(timer));
 </script>
 
@@ -853,6 +865,14 @@ onUnmounted(() => window.clearInterval(timer));
             </div>
             <div class="dim" style="margin-top:4px">同一局域网内的浏览器打开上面地址，输 PIN 即可收发文件。PIN 每次启动都会变。</div>
           </template>
+        </span>
+      </div>
+      <div class="row">
+        <span class="k">日志</span>
+        <span class="v small">
+          <span class="mono dim" style="word-break:break-all">{{ logPath || "（未初始化）" }}</span>
+          <button class="btn sm" @click="openFolder(logPath)" :disabled="!logPath">打开日志</button>
+          <button class="link" v-if="logPath" @click="copy(logPath, 'logp')">{{ copied === "logp" ? "已复制" : "复制路径" }}</button>
         </span>
       </div>
       <div class="row">

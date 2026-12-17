@@ -170,6 +170,13 @@ pub async fn offer(State(state): State<NetState>, headers: HeaderMap, body: Byte
         local_path: None,
         direction: "in".into(),
     };
+    crate::llog!(
+        "INFO",
+        "[lanlink] 收到 offer：{}（{} 字节）来自 {}",
+        t.name,
+        t.size,
+        friend.name
+    );
     if let Err(e) = state.db.add_transfer(&t) {
         return cors_json(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -201,7 +208,7 @@ fn spawn_pull(state: &NetState, friend: Friend, t: Transfer, token: String) {
             Err(_) => return,
         };
         if let Err(e) = pull(st.clone(), friend, t.clone(), token).await {
-            eprintln!("[lanlink] 传输 {} 失败：{e}", t.name);
+            crate::llog!("INFO", "[lanlink] 传输 {} 失败：{e}", t.name);
             let _ = st.db.update_transfer(&t.id, "failed", 0);
             crate::notify("传输失败", &format!("{}：{e}", t.name));
         }
@@ -225,6 +232,15 @@ async fn pull(state: NetState, friend: Friend, t: Transfer, token: String) -> Re
 
     let mut done: u64 = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
     state.db.update_transfer(&t.id, "downloading", done as i64)?;
+    crate::llog!(
+        "INFO",
+        "[lanlink] 开始接收 {}（{} 字节，已有 {} 字节）",
+        t.name,
+        t.size,
+        done
+    );
+    // 发起拉取前对一次表
+    state.refresh_skew(&friend).await;
 
     let req_path = format!("/xfer/{token}");
     let mut attempts = 0;
@@ -233,14 +249,14 @@ async fn pull(state: NetState, friend: Friend, t: Transfer, token: String) -> Re
         match ctl.load(Ordering::Relaxed) {
             CTL_PAUSE => {
                 state.db.update_transfer(&t.id, "paused", done as i64)?;
-                eprintln!("[lanlink] 已暂停：{}（{done} 字节）", t.name);
+                crate::llog!("INFO", "[lanlink] 已暂停：{}（{done} 字节）", t.name);
                 return Ok(());
             }
             CTL_CANCEL => {
                 let _ = tokio::fs::remove_file(&part).await;
                 state.db.update_transfer(&t.id, "canceled", 0)?;
                 state.xfer.forget_ctl(&t.id);
-                eprintln!("[lanlink] 已取消：{}", t.name);
+                crate::llog!("INFO", "[lanlink] 已取消：{}", t.name);
                 return Ok(());
             }
             _ => {}
@@ -283,7 +299,7 @@ async fn pull(state: NetState, friend: Friend, t: Transfer, token: String) -> Re
                 CTL_PAUSE => {
                     file.flush().await.ok();
                     state.db.update_transfer(&t.id, "paused", done as i64)?;
-                    eprintln!("[lanlink] 已暂停：{}（{done} 字节）", t.name);
+                    crate::llog!("INFO", "[lanlink] 已暂停：{}（{done} 字节）", t.name);
                     notify_peer_abort(&state, &friend, &t.id, &token, "paused").await;
                     return Ok(());
                 }
@@ -292,7 +308,7 @@ async fn pull(state: NetState, friend: Friend, t: Transfer, token: String) -> Re
                     let _ = tokio::fs::remove_file(&part).await;
                     state.db.update_transfer(&t.id, "canceled", 0)?;
                     state.xfer.forget_ctl(&t.id);
-                    eprintln!("[lanlink] 已取消：{}", t.name);
+                    crate::llog!("INFO", "[lanlink] 已取消：{}", t.name);
                     notify_peer_abort(&state, &friend, &t.id, &token, "canceled").await;
                     return Ok(());
                 }
@@ -347,7 +363,7 @@ async fn pull(state: NetState, friend: Friend, t: Transfer, token: String) -> Re
         .map_err(|e| format!("改名失败：{e}"))?;
     state.db.update_transfer(&t.id, "done", done as i64)?;
     let _ = state.db.set_transfer_path(&t.id, &final_path.display().to_string());
-    eprintln!("[lanlink] 接收完成：{}（{done} 字节）→ {}", t.name, final_path.display());
+    crate::llog!("INFO", "[lanlink] 接收完成：{}（{done} 字节）→ {}", t.name, final_path.display());
     crate::notify(
         "文件已接收",
         &format!("{}（{}）", t.name, fmt_bytes(done)),
@@ -370,9 +386,9 @@ async fn pull(state: NetState, friend: Friend, t: Transfer, token: String) -> Re
         .send()
         .await;
     match notify {
-        Ok(r) if r.status().is_success() => eprintln!("[lanlink] 已通知对端传输完成"),
-        Ok(r) => eprintln!("[lanlink] 通知对端完成失败：HTTP {}", r.status()),
-        Err(e) => eprintln!("[lanlink] 通知对端完成失败：{e}"),
+        Ok(r) if r.status().is_success() => crate::llog!("INFO", "[lanlink] 已通知对端传输完成"),
+        Ok(r) => crate::llog!("INFO", "[lanlink] 通知对端完成失败：HTTP {}", r.status()),
+        Err(e) => crate::llog!("INFO", "[lanlink] 通知对端完成失败：{e}"),
     }
     Ok(())
 }
@@ -420,8 +436,8 @@ async fn notify_peer_abort(state: &NetState, friend: &Friend, xfer_id: &str, tok
         .await
     {
         Ok(r) if r.status().is_success() => {}
-        Ok(r) => eprintln!("[lanlink] 通知对端中断失败：HTTP {}", r.status()),
-        Err(e) => eprintln!("[lanlink] 通知对端中断失败：{e}"),
+        Ok(r) => crate::llog!("INFO", "[lanlink] 通知对端中断失败：HTTP {}", r.status()),
+        Err(e) => crate::llog!("INFO", "[lanlink] 通知对端中断失败：{e}"),
     }
 }
 
@@ -590,6 +606,17 @@ pub async fn send_file_named(
             .to_string(),
     };
 
+    // 签名前先跟对端对一次表（重启后 skew 归零，不对表会报「时间戳超出 60s 窗口」）
+    state.refresh_skew(&friend).await;
+
+    crate::llog!(
+        "INFO",
+        "[lanlink] 登记发送 {}（{size} 字节）→ {} ({}:{})",
+        name,
+        friend.name,
+        friend.ip,
+        friend.port
+    );
     let sha = sha256_file(&path).await?;
 
     let xfer_id = uuid::Uuid::new_v4().to_string();

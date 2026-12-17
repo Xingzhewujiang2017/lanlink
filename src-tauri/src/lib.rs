@@ -1,5 +1,6 @@
 mod db;
 mod identity;
+mod logging;
 mod net;
 
 use db::Db;
@@ -7,6 +8,14 @@ use identity::{Config, DeviceInfo};
 use net::{NetState, NetStatus};
 use std::sync::{Arc, OnceLock};
 use tauri::Manager;
+
+/// 写一行运行日志（同时落文件 + 控制台）
+#[macro_export]
+macro_rules! llog {
+    ($lvl:expr, $($arg:tt)*) => {{
+        crate::logging::line($lvl, &format!($($arg)*));
+    }};
+}
 
 /// 全局 AppHandle：网络线程里要发系统通知
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
@@ -98,6 +107,18 @@ async fn send_message(
         Ok(ts) => Ok(serde_json::json!({ "ok": true, "ts": ts })),
         Err((_code, msg)) => Err(msg),
     }
+}
+
+/// 日志文件路径（界面展示 + 「打开日志」按钮用）
+#[tauri::command]
+fn get_log_path() -> String {
+    logging::path_of(&Config::dir()).display().to_string()
+}
+
+/// 前端写日志：界面上的报错（Toast / 异常）也进文件，省得用户截图说不清
+#[tauri::command]
+fn ui_log(level: Option<String>, msg: String) {
+    logging::line(&level.unwrap_or_else(|| "UI".into()), &msg);
 }
 
 #[tauri::command]
@@ -221,6 +242,10 @@ fn open_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
 /// 注意：这不能解决 comctl32 v6 的问题——那个要靠 scripts/test.ps1 给测试二进制嵌入清单。
 #[cfg(not(test))]
 pub fn run() {
+    // 日志最先起来：后面任何一步出错都能留下记录
+    logging::init(&Config::dir());
+    logging::install_panic_hook();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -231,7 +256,7 @@ pub fn run() {
         ))
         .setup(|app| {
             let cfg = Config::load_or_create().map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
-            eprintln!(
+            crate::llog!("INFO", 
                 "[lanlink] device_id={} name={} port={} recv_dir={}",
                 cfg.device_id, cfg.device_name, cfg.port, cfg.recv_dir
             );
@@ -240,7 +265,7 @@ pub fn run() {
             // 上次没传完的（崩溃/关机）标记成「已中断」，否则界面会一直显示传输中
             let stale = db.mark_stale_transfers();
             if stale > 0 {
-                eprintln!("[lanlink] {stale} 条未完成传输已标记为「已中断」");
+                crate::llog!("INFO", "[lanlink] {stale} 条未完成传输已标记为「已中断」");
             }
             let net_state = NetState::new(cfg.clone(), db.clone());
             app.manage(cfg);
@@ -263,6 +288,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_device_info,
+            get_log_path,
+            ui_log,
             get_admin_token,
             get_net_status,
             get_friends,
@@ -330,7 +357,7 @@ fn show_main(app: &tauri::AppHandle) {
 pub fn notify(title: &str, body: &str) {
     use tauri_plugin_notification::NotificationExt;
     let Some(app) = APP.get() else {
-        eprintln!("[lanlink] 通知（无窗口）：{title} — {body}");
+        crate::llog!("INFO", "[lanlink] 通知（无窗口）：{title} — {body}");
         return;
     };
     // 窗口就在前台时不弹：用户正看着界面，弹气泡是噪音
@@ -340,7 +367,7 @@ pub fn notify(title: &str, body: &str) {
         }
     }
     if let Err(e) = app.notification().builder().title(title).body(body).show() {
-        eprintln!("[lanlink] 通知发送失败：{e}");
+        crate::llog!("INFO", "[lanlink] 通知发送失败：{e}");
     }
 }
 

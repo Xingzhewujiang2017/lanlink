@@ -108,6 +108,9 @@ pub async fn send_to(
         ));
     }
 
+    // 签名前对一次表
+    state.refresh_skew(&friend).await;
+
     let path = "/api/msg";
     let raw = serde_json::to_vec(&serde_json::json!({ "body": text })).unwrap_or_default();
     let ts = state.signed_ts();

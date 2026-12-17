@@ -174,7 +174,7 @@ pub async fn friend_request(
         return fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("保存请求失败：{e}"));
     }
     state.rate.record_ok(ip);
-    eprintln!("[lanlink] 收到加好友请求：{} ({})", pending.name, pending.ip);
+    crate::llog!("INFO", "[lanlink] 收到加好友请求：{} ({})", pending.name, pending.ip);
     ok()
 }
 
@@ -226,7 +226,7 @@ pub async fn friend_accept(
         return fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("保存好友失败：{e}"));
     }
     state.rate.record_ok(ip);
-    eprintln!("[lanlink] 好友已建立：{} ({})", f.name, f.ip);
+    crate::llog!("INFO", "[lanlink] 好友已建立：{} ({})", f.name, f.ip);
     ok()
 }
 
@@ -288,14 +288,14 @@ pub async fn admin_start(State(state): State<NetState>, Json(body): Json<StartBo
     if let Some(p) = given_port {
         ping = try_ping(&state, &host, p).await;
         if ping.is_none() {
-            eprintln!("[lanlink] {host}:{p} 没有应答，开始扫描候选端口");
+            crate::llog!("INFO", "[lanlink] {host}:{p} 没有应答，开始扫描候选端口");
         }
     }
     if ping.is_none() {
         let cands = super::candidates(super::PEER_PORT_PREFERRED, 0);
         match find_peer_port(&state, &host, &cands).await {
             Some((p, v)) => {
-                eprintln!("[lanlink] 扫描到对端在 {host}:{p}");
+                crate::llog!("INFO", "[lanlink] 扫描到对端在 {host}:{p}");
                 ping = Some(v);
             }
             None => {
@@ -411,7 +411,7 @@ pub async fn admin_refresh(State(state): State<NetState>, Json(body): Json<Refre
             if let Err(e) = state.db.upsert_friend(&nf) {
                 return fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("更新失败：{e}"));
             }
-            eprintln!("[lanlink] 好友 {} 端口更新为 {p}", f.name);
+            crate::llog!("INFO", "[lanlink] 好友 {} 端口更新为 {p}", f.name);
             cors_json(StatusCode::OK, &serde_json::json!({"ok": true, "port": p}))
         }
         None => fail(
@@ -436,7 +436,7 @@ pub struct IdBody {
 pub async fn admin_delete_friend(State(state): State<NetState>, Json(body): Json<IdBody>) -> Response {
     match state.db.delete_friend(&body.id) {
         Ok(_) => {
-            eprintln!("[lanlink] 已删除好友 {}", body.id);
+            crate::llog!("INFO", "[lanlink] 已删除好友 {}", body.id);
             cors_json(StatusCode::OK, &serde_json::json!({ "ok": true }))
         }
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("删除失败：{e}")),

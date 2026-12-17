@@ -59,7 +59,7 @@ impl Config {
                     // 坏文件不静默丢弃：改名留档，避免用户身份莫名变化
                     let bak = path.with_extension(format!("bad-{}.json", now_ts()));
                     let _ = fs::rename(&path, &bak);
-                    eprintln!("config.json 解析失败({e})，已备份到 {}", bak.display());
+                    crate::llog!("INFO", "config.json 解析失败({e})，已备份到 {}", bak.display());
                 }
             }
         }

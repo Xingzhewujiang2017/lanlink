@@ -73,7 +73,7 @@ pub struct NetStatus {
     pub rate_limit: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, serde::Deserialize)]
 struct PingResp {
     id: String,
     name: String,
@@ -144,12 +144,31 @@ impl NetState {
         now_ts() + self.skew.load(Ordering::Relaxed)
     }
 
+    /// 发签名请求前先跟对端对一次表（局域网里 1 毫秒的事）。
+    ///
+    /// 为什么必须每次都对：`skew` 只存在内存里，程序一重启就归零；
+    /// 而两台的时钟可能差几分钟，这时签出去的时间戳会被对方判
+    /// 「时间戳超出 60s 窗口（检查两台机器时钟）」。对一次表就永久解决，
+    /// 而且换了 Wi-Fi/休眠唤醒导致时钟漂移也能自愈。
+    pub async fn refresh_skew(&self, friend: &crate::db::Friend) {
+        let url = format!("http://{}:{}/api/ping", friend.ip, friend.port);
+        // 用传输客户端（无 8s 总超时）：对端正在校验大文件时 ping 也可能慢
+        if let Ok(r) = self.http_xfer.get(&url).send().await {
+            if let Ok(v) = r.json::<PingResp>().await {
+                // 只认自己那个对端，别被别的设备带偏
+                if v.id == friend.id {
+                    self.learn_skew(v.ts as i64);
+                }
+            }
+        }
+    }
+
     /// 从对端响应里学到时钟偏差
     pub fn learn_skew(&self, peer_ts: i64) {
         let d = peer_ts - now_ts();
         self.skew.store(d, Ordering::Relaxed);
         if d.abs() > 5 {
-            eprintln!("[lanlink] 对端时钟差 {d} 秒，已自动校正");
+            crate::llog!("INFO", "[lanlink] 对端时钟差 {d} 秒，已自动校正");
         }
     }
 
@@ -268,7 +287,7 @@ pub async fn serve(state: NetState) {
     let Some((admin_listener, admin_port)) = bind_first(Ipv4Addr::LOCALHOST, &admin_candidates).await
     else {
         let msg = "admin 端口全部绑定失败（回环也被占）".to_string();
-        eprintln!("[lanlink] {msg}");
+        crate::llog!("INFO", "[lanlink] {msg}");
         *state.listen_error.write().unwrap() = Some(msg);
         return;
     };
@@ -279,23 +298,23 @@ pub async fn serve(state: NetState) {
     let Some((peer_listener, peer_port)) = bind_first(Ipv4Addr::UNSPECIFIED, &peer_candidates).await
     else {
         let msg = format!("对等面端口全部绑定失败（已试 {} 个候选）", peer_candidates.len());
-        eprintln!("[lanlink] {msg}");
+        crate::llog!("INFO", "[lanlink] {msg}");
         *state.listen_error.write().unwrap() = Some(msg);
         return;
     };
     *state.peer_port.write().unwrap() = peer_port;
-    eprintln!("[lanlink] 对等面监听 0.0.0.0:{peer_port}（admin 127.0.0.1:{admin_port}）");
+    crate::llog!("INFO", "[lanlink] 对等面监听 0.0.0.0:{peer_port}（admin 127.0.0.1:{admin_port}）");
 
     // 配置里的端口在本机不可用时，把实际端口写回配置，保证别人记的地址下次还通
     if peer_port != state.cfg.port {
         let mut cfg = (*state.cfg).clone();
         cfg.port = peer_port;
         match cfg.save() {
-            Ok(_) => eprintln!(
+            Ok(_) => crate::llog!("INFO", 
                 "[lanlink] 配置端口 {} 不可用，已改用 {peer_port} 并写回配置",
                 state.cfg.port
             ),
-            Err(e) => eprintln!("[lanlink] 端口已改用 {peer_port}，但写回配置失败：{e}"),
+            Err(e) => crate::llog!("INFO", "[lanlink] 端口已改用 {peer_port}，但写回配置失败：{e}"),
         }
     }
 
@@ -303,7 +322,7 @@ pub async fn serve(state: NetState) {
     let fw_state = state.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let st = firewall::check();
-        eprintln!("[lanlink] 防火墙自检：{}", st.detail);
+        crate::llog!("INFO", "[lanlink] 防火墙自检：{}", st.detail);
         *fw_state.firewall.write().unwrap() = st;
     });
 
@@ -311,14 +330,14 @@ pub async fn serve(state: NetState) {
     let admin_app = admin_router(state.clone());
     tauri::async_runtime::spawn(async move {
         if let Err(e) = axum::serve(admin_listener, admin_app).await {
-            eprintln!("[lanlink] admin 面退出：{e}");
+            crate::llog!("INFO", "[lanlink] admin 面退出：{e}");
         }
     });
 
     // 5) 对等面服务
     let peer_app = peer_router(state.clone());
     if let Err(e) = axum::serve(peer_listener, peer_app).await {
-        eprintln!("[lanlink] 对等面退出：{e}");
+        crate::llog!("INFO", "[lanlink] 对等面退出：{e}");
         *state.listen_error.write().unwrap() = Some(format!("对等面退出：{e}"));
     }
 }
