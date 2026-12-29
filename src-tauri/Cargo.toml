@@ -1,6 +1,6 @@
 [package]
 name = "lanlink"
-version = "0.1.0"
+version = "0.1.1"
 description = "局域网文件互传 + 好友在线状态"
 authors = ["Z"]
 edition = "2021"
